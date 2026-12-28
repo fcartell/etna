@@ -21,8 +21,9 @@ STAZIONE = "ECPN"
 RETE = "IV"
 CANALE = "HHZ"
 
-SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "100"))
-SOGLIA_ALTO = float(os.getenv("SOGLIA", os.getenv("SOGLIA_ALTO", "1000")))
+# Soglie ECPN (nm/s): <=7100 Ordinario, 7101-31000 Moderato, >31000 Molto elevato
+SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "7100"))
+SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
 
 BANDA_MIN = 0.5
 BANDA_MAX = 2.5
@@ -42,7 +43,7 @@ log = logging.getLogger("ETNA")
 
 
 # --------------------------------------------------
-# STORICO E CLASSIFICAZIONE (ETNAMONITOR)
+# STORICO E CLASSIFICAZIONE (ECPN)
 # --------------------------------------------------
 
 def carica_storico() -> list[tuple[float, float]]:
@@ -84,9 +85,9 @@ def salva_campione(ts: float, rms: float) -> None:
 
 
 def classifica_livello(rms: float) -> str:
-    if rms > SOGLIA_ALTO:
+    if rms > SOGLIA_MODERATO:
         return "rosso"
-    if rms >= SOGLIA_MODERATO:
+    if rms > SOGLIA_ORDINARIO:
         return "giallo"
     return "verde"
 
@@ -302,8 +303,8 @@ def main():
         "livello": livello,
         "trend": trend,
         "delta_pct": round(delta_pct, 1) if delta_pct is not None else None,
+        "soglia_ordinario": SOGLIA_ORDINARIO,
         "soglia_moderato": SOGLIA_MODERATO,
-        "soglia_alto": SOGLIA_ALTO,
         "stato_dato": "ok"
     }
 
@@ -332,10 +333,10 @@ def main():
 
     if livello == "rosso":
         testo_allarme = (
-            "ATTENZIONE: TREMORE ELEVATO ETNA (EtnaMonitor)\n"
+            "ATTENZIONE: TREMORE MOLTO ELEVATO ETNA\n"
             f"Stazione: {STAZIONE}\n"
             f"RMS: {rms:.2f} nm/s\n"
-            f"Soglia alto: {SOGLIA_ALTO:.2f} nm/s\n"
+            f"Soglia moderato/rosso: {SOGLIA_MODERATO:.2f} nm/s\n"
             f"Trend: {trend}\n"
             f"Misurazione: {ora_str}"
         )
@@ -348,7 +349,7 @@ def main():
             tags="volcano,warning"
         )
 
-        log.warning("SOGLIA DI ALLARME ETNAMONITOR SUPERATA")
+        log.warning("SOGLIA MOLTO ELEVATO SUPERATA")
 
     log.info("Elaborazione terminata correttamente")
 
