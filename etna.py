@@ -21,8 +21,8 @@ STAZIONE = "ECPN"
 RETE = "IV"
 CANALE = "HHZ"
 
-# Soglie ECPN (nm/s): <=7100 Ordinario, 7101-31000 Moderato, >31000 Molto elevato
-SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "7100"))
+# Soglie ECPN (nm/s): <=1500 Ordinario (Verde), 1501-31000 Moderato, >31000 Molto elevato
+SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "1500"))
 SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
 
 BANDA_MIN = 0.5
