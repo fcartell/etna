@@ -22,7 +22,7 @@ RETE = "IV"
 CANALE = "HHZ"
 
 # Soglie di partenza da tarare su ESLN (non riutilizzare quelle di ECPN senza verifica)
-SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "1000"))
+SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "500"))
 SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
 
 BANDA_MIN = 0.5
