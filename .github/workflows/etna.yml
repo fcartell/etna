@@ -1,8 +1,7 @@
-
 name: Etna
 on:
   schedule:
-    - cron: "7,22,37,52 * * * *"
+    - cron: "5,10,15,20,25,30,35,40,45,50,55 * * * *"
   workflow_dispatch:
 
 jobs:
