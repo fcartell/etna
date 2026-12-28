@@ -13,8 +13,8 @@ ALLARME = os.getenv("TOPIC_ALLARME", "")
 STAZIONE, RETE, CANALI = "ESLN", "IV", "HHZ,EHZ"
 
 # Soglie DA TARARE su ESLN: confrontare con il grafico INGV alla stessa ora
-SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "500"))
-SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
+SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "0"))
+SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "1000"))
 
 FRESCHEZZA_MAX = 15 * 60
 FINESTRA_DATI = 30 * 60
