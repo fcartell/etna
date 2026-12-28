@@ -17,13 +17,13 @@ from obspy.clients.fdsn import Client
 DATI = os.getenv("TOPIC_DATI", "")
 ALLARME = os.getenv("TOPIC_ALLARME", "")
 
-STAZIONE = "ECPN"
+STAZIONE = "ESLN"
 RETE = "IV"
 CANALE = "HHZ"
 
-# Soglie ECPN (nm/s): <=1000 Ordinario (Verde), 1001-31000 Moderato, >31000 Molto elevato
+# Soglie di partenza da tarare su ESLN (non riutilizzare quelle di ECPN senza verifica)
 SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "1000"))
-SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "10000"))
+SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
 
 BANDA_MIN = 0.5
 BANDA_MAX = 2.5
@@ -32,7 +32,7 @@ FRESCHEZZA_MAX = 15 * 60  # 15 minuti
 FINESTRA_DATI = 30 * 60   # 30 minuti
 MARGINE = 60              # 1 minuto per gli effetti di bordo
 
-STORICO_CSV = Path(os.getenv("STORICO_CSV", "storico_ecpn.csv"))
+STORICO_CSV = Path(os.getenv("STORICO_CSV", "storico_esln.csv"))
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,7 +43,7 @@ log = logging.getLogger("ETNA")
 
 
 # --------------------------------------------------
-# STORICO E CLASSIFICAZIONE (ECPN)
+# STORICO E CLASSIFICAZIONE (ESLN)
 # --------------------------------------------------
 
 def carica_storico() -> list[tuple[float, float]]:
@@ -117,7 +117,7 @@ def calcola_trend(
 
 
 # --------------------------------------------------
-# CALCOLO DEL TREMORE (SOLO ECPN)
+# CALCOLO DEL TREMORE (SOLO ESLN)
 # --------------------------------------------------
 
 def tremore():
