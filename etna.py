@@ -6,7 +6,7 @@ from obspy.clients.fdsn import Client
 
 # Scegli nomi lunghi e difficili da indovinare: i topic di ntfy.sh sono pubblici
 DATI = os.getenv("TOPIC_DATI", "etna-dati-CrtFba77")
-ALLARME = os.getenv("TOPIC_ALLARME", "etna-allarme-CAMBIAMI")
+ALLARME = os.getenv("TOPIC_ALLARME", "etna-allarme-CrtFba77")
 SOGLIA = float(os.getenv("SOGLIA", "1000"))  # nm/s, indicativa: non è una soglia INGV
 STAZIONI = ["ECPN", "EBCN", "ECNE", "EMFS"]
 
