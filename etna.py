@@ -1,362 +1,146 @@
-import csv
 import json
 import logging
 import os
 from datetime import datetime, timezone
-from pathlib import Path
 
 import numpy as np
 import requests
 from obspy import UTCDateTime
 from obspy.clients.fdsn import Client
 
-# --------------------------------------------------
-# CONFIGURAZIONE
-# --------------------------------------------------
-
 DATI = os.getenv("TOPIC_DATI", "")
 ALLARME = os.getenv("TOPIC_ALLARME", "")
+STAZIONE, RETE, CANALI = "ESLN", "IV", "HHZ,EHZ"
 
-STAZIONE = "ESLN"
-RETE = "IV"
-CANALE = "HHZ"
-
-# Soglie di partenza da tarare su ESLN (non riutilizzare quelle di ECPN senza verifica)
+# Soglie DA TARARE su ESLN: confrontare con il grafico INGV alla stessa ora
 SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "500"))
 SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
 
-BANDA_MIN = 0.5
-BANDA_MAX = 2.5
+FRESCHEZZA_MAX = 15 * 60
+FINESTRA_DATI = 30 * 60
+MARGINE = 60
 
-FRESCHEZZA_MAX = 15 * 60  # 15 minuti
-FINESTRA_DATI = 30 * 60   # 30 minuti
-MARGINE = 60              # 1 minuto per gli effetti di bordo
-
-STORICO_CSV = Path(os.getenv("STORICO_CSV", "storico_esln.csv"))
-
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s UTC - %(levelname)s - %(message)s"
-)
-
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ETNA")
 
 
-# --------------------------------------------------
-# STORICO E CLASSIFICAZIONE (ESLN)
-# --------------------------------------------------
-
-def carica_storico() -> list[tuple[float, float]]:
-    if not STORICO_CSV.exists():
-        return []
-
-    righe: list[tuple[float, float]] = []
-    with STORICO_CSV.open("r", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
+def storico_ntfy():
+    """Misure valide delle ultime 12 ore, lette da ntfy (su GitHub i file si perdono)."""
+    misure = []
+    try:
+        r = requests.get(f"https://ntfy.sh/{DATI}/json?poll=1&since=12h", timeout=20)
+        r.raise_for_status()
+        for riga in r.text.splitlines():
             try:
-                if row.get("stazione") != STAZIONE:
-                    continue
-                ts = float(row["ts"])
-                rms = float(row["rms"])
-                if np.isfinite(ts) and np.isfinite(rms):
-                    righe.append((ts, rms))
-            except (KeyError, ValueError):
+                m = json.loads(json.loads(riga)["message"])
+                if m.get("stazione") == STAZIONE and m.get("stato_dato") == "ok":
+                    misure.append((float(m["timestamp"]), float(m["rms"]), m.get("livello")))
+            except (KeyError, ValueError, TypeError):
                 continue
-
-    righe.sort(key=lambda item: item[0])
-    return righe
-
-
-def salva_campione(ts: float, rms: float) -> None:
-    STORICO_CSV.parent.mkdir(parents=True, exist_ok=True)
-    nuovo = not STORICO_CSV.exists()
-
-    with STORICO_CSV.open("a", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=["ts", "ora_utc", "stazione", "rms"])
-        if nuovo:
-            writer.writeheader()
-        ora_utc = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        writer.writerow({
-            "ts": f"{ts:.0f}",
-            "ora_utc": ora_utc,
-            "stazione": STAZIONE,
-            "rms": f"{rms:.2f}"
-        })
+    except requests.RequestException as e:
+        log.warning("Storico non disponibile: %s", e)
+    return sorted(misure, key=lambda x: x[0])
 
 
-def classifica_livello(rms: float) -> str:
+def classifica(rms):
     if rms > SOGLIA_MODERATO:
         return "rosso"
-    if rms > SOGLIA_ORDINARIO:
-        return "giallo"
-    return "verde"
+    return "giallo" if rms > SOGLIA_ORDINARIO else "verde"
 
 
-def calcola_trend(
-    rms_attuale: float,
-    storico: list[tuple[float, float]],
-    ts_attuale: float
-) -> tuple[str, float | None]:
-    finestra_prec = [
-        v for ts, v in storico
-        if (ts_attuale - 5400) <= ts <= (ts_attuale - 1800)
-    ]
-    if not finestra_prec:
+def calcola_trend(rms, storico, ts):
+    prima = [v for t, v, _ in storico if ts - 5400 <= t <= ts - 1800]
+    if not prima:
+        prima = [v for t, v, _ in storico if ts - 1800 < t <= ts - 600]
+    if not prima or np.median(prima) <= 0:
         return "nd", None
+    delta = (rms / float(np.median(prima)) - 1) * 100
+    if delta >= 15:
+        return "sale", delta
+    return ("scende" if delta <= -15 else "stabile"), delta
 
-    base = float(np.median(finestra_prec))
-    if base <= 0:
-        return "nd", None
-
-    delta_pct = ((rms_attuale - base) / base) * 100.0
-    if delta_pct >= 15.0:
-        return "sale", delta_pct
-    if delta_pct <= -15.0:
-        return "scende", delta_pct
-    return "stabile", delta_pct
-
-
-# --------------------------------------------------
-# CALCOLO DEL TREMORE (SOLO ESLN)
-# --------------------------------------------------
 
 def tremore():
-    client = Client("INGV", timeout=60)
+    """Restituisce (rms in nm/s, ora della misura) oppure None."""
     adesso = UTCDateTime()
-
-    log.info("Scaricamento dati stazione %s", STAZIONE)
-
-    stream = client.get_waveforms(
-        network=RETE,
-        station=STAZIONE,
-        location="*",
-        channel=CANALE,
-        starttime=adesso - FINESTRA_DATI,
-        endtime=adesso,
-        attach_response=True
-    )
-
-    if len(stream) == 0:
-        log.warning("%s: nessun dato ricevuto", STAZIONE)
+    try:
+        stream = Client("INGV", timeout=60).get_waveforms(
+            RETE, STAZIONE, "*", CANALI, adesso - FINESTRA_DATI, adesso,
+            attach_response=True)
+        stream.merge(fill_value="interpolate")
+        stream.detrend("linear")
+        stream.taper(0.02)  # meno di un minuto per lato, poi scartato
+        stream.remove_response(output="VEL", pre_filt=(0.1, 0.3, 8, 10))
+        stream.filter("bandpass", freqmin=0.5, freqmax=2.5, zerophase=True)
+    except Exception as e:
+        log.warning("%s: dati non disponibili: %s", STAZIONE, e)
         return None
-
-    stream.merge(fill_value="interpolate")
-    stream.detrend("linear")
-    stream.taper(0.05)
-
-    stream.remove_response(
-        output="VEL",
-        pre_filt=(0.1, 0.3, 8, 10)
-    )
-
-    stream.filter(
-        "bandpass",
-        freqmin=BANDA_MIN,
-        freqmax=BANDA_MAX,
-        zerophase=True
-    )
 
     candidati = []
-
     for tr in stream:
-        fine_traccia = tr.stats.endtime
-        eta = adesso - fine_traccia
-
-        log.info(
-            "%s: ultimo campione %s, ritardo %.1f minuti",
-            STAZIONE,
-            fine_traccia,
-            eta / 60
-        )
-
-        if eta > FRESCHEZZA_MAX:
-            log.warning("%s: dati troppo vecchi, ignorati", STAZIONE)
+        fine = tr.stats.endtime
+        log.info("%s: ritardo %.1f minuti", tr.id, (adesso - fine) / 60)
+        if not -60 <= adesso - fine <= FRESCHEZZA_MAX:
             continue
-
-        if eta < -60:
-            log.warning("%s: timestamp futuro non valido", STAZIONE)
+        minuto = int(round(60 * tr.stats.sampling_rate))
+        dati = np.asarray(np.ma.filled(tr.data, np.nan), dtype=np.float64)[minuto:-minuto]
+        if len(dati) < 10 * minuto:
             continue
-
-        fs = float(tr.stats.sampling_rate)
-        campioni_minuto = int(round(60 * fs))
-        campioni_10min = campioni_minuto * 10
-
-        dati = np.asarray(
-            np.ma.filled(tr.data, np.nan),
-            dtype=np.float64
-        )
-
-        if len(dati) <= 2 * campioni_minuto:
+        ultimi = dati[-10 * minuto:]
+        if not np.all(np.isfinite(ultimi)):
             continue
-
-        dati = dati[campioni_minuto:-campioni_minuto]
-
-        if len(dati) < campioni_10min:
-            log.warning("%s: dati insufficienti", STAZIONE)
-            continue
-
-        ultimi_10m = dati[-campioni_10min:]
-
-        if not np.all(np.isfinite(ultimi_10m)):
-            log.warning("%s: dati non validi", STAZIONE)
-            continue
-
-        blocchi = ultimi_10m.reshape(10, campioni_minuto)
-        rms_minuti = np.sqrt(np.mean(blocchi ** 2, axis=1)) * 1e9
-        rms = float(np.median(rms_minuti))
-
-        if not np.isfinite(rms):
-            continue
-
-        ora_misura = fine_traccia - MARGINE
-        candidati.append({
-            "stazione": STAZIONE,
-            "rms": rms,
-            "ora": ora_misura
-        })
-
-        log.info("%s: RMS %.2f nm/s", STAZIONE, rms)
-
-    if not candidati:
-        return None
-
-    return max(candidati, key=lambda item: item["ora"])
+        rms = float(np.median(np.sqrt(np.mean(ultimi.reshape(10, minuto) ** 2, axis=1))) * 1e9)
+        candidati.append((rms, fine - MARGINE))
+    return max(candidati, key=lambda c: c[1]) if candidati else None
 
 
-# --------------------------------------------------
-# PUBBLICAZIONE NTFY
-# --------------------------------------------------
-
-def pubblica(topic, messaggio, titolo, priorita="default", tags=None):
-    if not topic:
-        raise RuntimeError("Topic ntfy non configurato")
-
-    headers = {
-        "Title": titolo,
-        "Priority": priorita
-    }
-
-    if tags:
-        headers["Tags"] = tags
-
-    risposta = requests.post(
-        f"https://ntfy.sh/{topic}",
-        data=messaggio.encode("utf-8"),
-        headers=headers,
-        timeout=30
-    )
-
-    risposta.raise_for_status()
-    log.info("Pubblicazione completata su ntfy: %s", topic)
+def pubblica(topic, testo, titolo, priorita="default", tags="volcano"):
+    r = requests.post(f"https://ntfy.sh/{topic}", data=testo.encode("utf-8"),
+                      headers={"Title": titolo, "Priority": priorita, "Tags": tags},
+                      timeout=30)
+    r.raise_for_status()
 
 
-# --------------------------------------------------
-# PROGRAMMA PRINCIPALE
-# --------------------------------------------------
+def campi_ora(ts):
+    d = datetime.fromtimestamp(ts, tz=timezone.utc)
+    return {"timestamp": int(ts), "ora": d.strftime("%Y-%m-%d %H:%M:%S UTC"),
+            "ora_utc": d.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
 
 def main():
-    if not DATI:
-        raise RuntimeError("TOPIC_DATI non configurato")
-
-    if not ALLARME:
-        raise RuntimeError("TOPIC_ALLARME non configurato")
+    if not DATI or not ALLARME:
+        raise RuntimeError("TOPIC_DATI o TOPIC_ALLARME non configurato")
 
     risultato = tremore()
-    ora_adesso = datetime.now(timezone.utc)
-
     if risultato is None:
-        payload_assente = {
-            "stazione": STAZIONE,
-            "stato_dato": "assente",
-            "ora": ora_adesso.strftime("%Y-%m-%d %H:%M:%S UTC"),
-            "ora_utc": ora_adesso.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "timestamp": int(ora_adesso.timestamp())
-        }
-        pubblica(
-            DATI,
-            json.dumps(payload_assente),
-            f"Etna {STAZIONE} - DATO ASSENTE",
-            tags="warning"
-        )
-        log.warning("Nessun dato valido per %s; pubblicato stato_dato=assente", STAZIONE)
+        payload = {"stazione": STAZIONE, "stato_dato": "assente",
+                   **campi_ora(datetime.now(timezone.utc).timestamp())}
+        pubblica(DATI, json.dumps(payload), f"Etna {STAZIONE} - DATO ASSENTE", tags="warning")
         return
 
-    rms = risultato["rms"]
-    ora = risultato["ora"]
+    rms, ora = risultato
     ts = float(ora.timestamp)
+    storico = storico_ntfy()
+    precedente = storico[-1][2] if storico else None
+    livello = classifica(rms)
+    trend, delta = calcola_trend(rms, storico, ts)
 
-    storico = carica_storico()
-    livello = classifica_livello(rms)
-    trend, delta_pct = calcola_trend(rms, storico, ts)
-    salva_campione(ts, rms)
+    payload = {"rms": int(round(rms)), "stazione": STAZIONE, "unita": "nm/s",
+               **campi_ora(ts), "livello": livello, "trend": trend,
+               "delta_pct": None if delta is None else round(delta, 1),
+               "soglia_ordinario": SOGLIA_ORDINARIO,
+               "soglia_moderato": SOGLIA_MODERATO, "stato_dato": "ok"}
+    pubblica(DATI, json.dumps(payload), f"Etna {STAZIONE} - {livello.upper()}")
 
-    ora_str = ora.strftime("%Y-%m-%d %H:%M:%S UTC")
-    ora_iso = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Allarme solo al passaggio in rosso, non a ogni esecuzione
+    if livello == "rosso" and precedente != "rosso":
+        pubblica(ALLARME,
+                 f"Tremore molto elevato\n{STAZIONE}: {rms:.0f} nm/s\n"
+                 f"Trend: {trend}\n{payload['ora']}",
+                 "ALLARME TREMORE ETNA", "high", "volcano,warning")
 
-    payload = {
-        "rms": int(round(rms)),
-        "stazione": STAZIONE,
-        "unita": "nm/s",
-        "ora": ora_str,
-        "ora_utc": ora_iso,
-        "timestamp": int(ts),
-        "livello": livello,
-        "trend": trend,
-        "delta_pct": round(delta_pct, 1) if delta_pct is not None else None,
-        "soglia_ordinario": SOGLIA_ORDINARIO,
-        "soglia_moderato": SOGLIA_MODERATO,
-        "stato_dato": "ok"
-    }
-
-    tags_livello = {
-        "verde": "green_circle",
-        "giallo": "yellow_circle",
-        "rosso": "red_circle"
-    }.get(livello, "volcano")
-
-    pubblica(
-        DATI,
-        json.dumps(payload),
-        f"Etna {STAZIONE} - {livello.upper()}",
-        priorita="high" if livello == "rosso" else "default",
-        tags=tags_livello
-    )
-
-    log.info(
-        "DATI PUBBLICATI: %s | %.2f nm/s | %s | trend=%s | %s",
-        STAZIONE,
-        rms,
-        livello,
-        trend,
-        ora_str
-    )
-
-    if livello == "rosso":
-        testo_allarme = (
-            "ATTENZIONE: TREMORE MOLTO ELEVATO ETNA\n"
-            f"Stazione: {STAZIONE}\n"
-            f"RMS: {rms:.2f} nm/s\n"
-            f"Soglia moderato/rosso: {SOGLIA_MODERATO:.2f} nm/s\n"
-            f"Trend: {trend}\n"
-            f"Misurazione: {ora_str}"
-        )
-
-        pubblica(
-            ALLARME,
-            testo_allarme,
-            "ALLARME TREMORE ETNA",
-            priorita="high",
-            tags="volcano,warning"
-        )
-
-        log.warning("SOGLIA MOLTO ELEVATO SUPERATA")
-
-    log.info("Elaborazione terminata correttamente")
+    log.info("Pubblicato: %.0f nm/s, %s, trend %s", rms, livello, trend)
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as errore:
-        log.exception("ERRORE ELABORAZIONE ETNA: %s", errore)
-        raise
+    main()
