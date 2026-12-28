@@ -23,7 +23,7 @@ CANALE = "HHZ"
 
 # Soglie ECPN (nm/s): <=1000 Ordinario (Verde), 1001-31000 Moderato, >31000 Molto elevato
 SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "1000"))
-SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "31000"))
+SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "10000"))
 
 BANDA_MIN = 0.5
 BANDA_MAX = 2.5
