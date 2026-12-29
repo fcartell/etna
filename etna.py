@@ -79,6 +79,17 @@ def classifica(rms):
     return "verde"
 
 
+def colore_livello(livello):
+    """Colore grafico del livello."""
+
+    return {
+        "verde": "verde",
+        "moderato": "giallo",
+        "elevato": "giallo",
+        "eruzione": "rosso"
+    }.get(livello, "grigio")
+
+
 def calcola_trend(rms, storico, ts):
     """Confronta RMS attuale con le misure precedenti."""
 
@@ -268,6 +279,7 @@ def main():
     precedente = storico[-1][2] if storico else None
 
     livello = classifica(rms)
+    colore = colore_livello(livello)
 
     trend, delta = calcola_trend(
         rms,
@@ -283,6 +295,7 @@ def main():
         **campi_ora(ts),
 
         "livello": livello,
+        "colore": colore,
         "trend": trend,
 
         "delta_pct": (
@@ -314,6 +327,7 @@ def main():
             f"Stazione: {STAZIONE}\n"
             f"RMS: {rms:.0f} nm/s\n"
             f"Livello: ERUZIONE\n"
+            f"Colore: ROSSO\n"
             f"Trend: {trend}\n"
             f"Ora: {payload['ora']}\n"
             f"Verificare immediatamente i dati INGV.",
@@ -324,9 +338,10 @@ def main():
         )
 
     log.info(
-        "Pubblicato: %.0f nm/s, livello %s, trend %s",
+        "Pubblicato: %.0f nm/s, livello %s, colore %s, trend %s",
         rms,
         livello,
+        colore,
         trend
     )
 
