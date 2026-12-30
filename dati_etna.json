@@ -1,0 +1,16 @@
+{
+  "rms": 582,
+  "stazione": "ESLN",
+  "unita": "nm/s",
+  "timestamp": 1798643871,
+  "ora": "2026-12-30 15:17:51 UTC",
+  "ora_utc": "2026-12-30T15:17:51Z",
+  "livello": "moderato",
+  "colore": "giallo",
+  "trend": "nd",
+  "delta_pct": null,
+  "soglia_ordinario": 400.0,
+  "soglia_moderato": 1000.0,
+  "soglia_elevato": 2100.0,
+  "stato_dato": "ok"
+}
