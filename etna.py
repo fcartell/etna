@@ -136,7 +136,10 @@ def leggi_storico():
                 logging.warning("CSV senza intestazione")
                 return storico
 
-            if "timestamp" not in reader.fieldnames or "rms" not in reader.fieldnames:
+            if (
+                "timestamp" not in reader.fieldnames
+                or "rms" not in reader.fieldnames
+            ):
                 logging.error(
                     "CSV non valido: mancano le colonne timestamp o rms"
                 )
@@ -355,6 +358,7 @@ def aggiorna_csv(
     storico = leggi_storico()
 
     # Evita duplicati dello stesso campione.
+
     duplicato = any(
         abs(elemento["timestamp"] - timestamp) < 0.001
         for elemento in storico
@@ -399,11 +403,13 @@ def aggiorna_csv(
     storico.append(nuova_riga)
 
     # Ordina cronologicamente.
+
     storico.sort(
         key=lambda x: x["timestamp"]
     )
 
     # Mantiene le ultime 12 ore.
+
     limite = timestamp - ORE_STORICO * 60 * 60
 
     storico = [
@@ -413,20 +419,19 @@ def aggiorna_csv(
     ]
 
     # Scrittura atomica del CSV.
+
     scrivi_csv(storico)
 
     # Verifica effettiva del file scritto.
+
     if not FILE_CSV.exists():
-        raise RuntimeError(
-            "CSV non creato"
-        )
+        raise RuntimeError("CSV non creato")
 
     if FILE_CSV.stat().st_size == 0:
-        raise RuntimeError(
-            "CSV creato ma vuoto"
-        )
+        raise RuntimeError("CSV creato ma vuoto")
 
     # Rilegge il CSV per verificare la nuova misurazione.
+
     verifica = leggi_storico()
 
     presente = any(
@@ -439,9 +444,7 @@ def aggiorna_csv(
             "Verifica CSV fallita: nuova misurazione non trovata"
         )
 
-    logging.info(
-        "CSV AGGIORNATO CORRETTAMENTE"
-    )
+    logging.info("CSV AGGIORNATO CORRETTAMENTE")
 
     logging.info(
         "Misurazioni salvate: %d",
@@ -586,14 +589,17 @@ def tremore():
             )
 
             if ritardo < -MARGINE or ritardo > FRESCHEZZA_MAX:
+
                 logging.warning(
                     "Canale %s escluso: dati non aggiornati (%.1f secondi)",
                     traccia.stats.channel,
                     ritardo
                 )
+
                 continue
 
             # Esclude il primo e l'ultimo minuto.
+
             inizio_valido = (
                 traccia.stats.starttime + 60
             )
@@ -613,6 +619,7 @@ def tremore():
             )
 
             # Ultimi 10 minuti disponibili.
+
             fine_analisi = traccia_valida.stats.endtime
             inizio_analisi = fine_analisi - 600
 
@@ -641,6 +648,7 @@ def tremore():
                 continue
 
             # Dieci finestre consecutive di un minuto.
+
             rms_finestre = []
 
             for indice in range(10):
@@ -683,7 +691,13 @@ def tremore():
 
             candidati.append({
                 "rms": rms,
-                "timestamp": traccia_valida.stats.endtime.timestamp(),
+
+                # IMPORTANTE:
+                # ObsPy UTCDateTime.timestamp è una proprietà,
+                # non una funzione. Non aggiungere parentesi.
+
+                "timestamp": traccia_valida.stats.endtime.timestamp,
+
                 "canale": traccia.stats.channel
             })
 
@@ -783,6 +797,7 @@ def main():
     logging.info("====================================")
 
     # Crea almeno l'intestazione CSV.
+
     crea_csv_se_necessario()
 
     try:
@@ -872,6 +887,7 @@ def main():
     }
 
     # Aggiorna il JSON.
+
     scrivi_json(dati)
 
     logging.info(
@@ -879,7 +895,8 @@ def main():
     )
 
     # Aggiorna il CSV.
-    aggiorna_csv(
+
+    aggiornato = aggiorna_csv(
         timestamp=timestamp,
         rms=round(rms, 2),
         livello=livello,
@@ -921,7 +938,14 @@ def main():
     )
 
     logging.info("------------------------------------")
-    logging.info("ELABORAZIONE COMPLETATA")
+
+    if aggiornato:
+        logging.info("ELABORAZIONE COMPLETATA: CSV aggiornato")
+    else:
+        logging.warning(
+            "ELABORAZIONE COMPLETATA: CSV invariato, campione duplicato"
+        )
+
     logging.info("====================================")
 
 
