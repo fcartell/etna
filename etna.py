@@ -15,7 +15,7 @@ ALLARME = os.getenv("TOPIC_ALLARME", "")
 STAZIONE, RETE, CANALI = "ESLN", "IV", "HHZ,EHZ"
 
 # SOGLIE RMS in nm/s
-SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "300"))
+SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "400"))
 SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "1000"))
 SOGLIA_ELEVATO = float(os.getenv("SOGLIA_ELEVATO", "2100"))
 
