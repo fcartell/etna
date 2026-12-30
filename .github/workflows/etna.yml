@@ -1,9 +1,9 @@
+
 name: Etna
 
 on:
   workflow_dispatch:
 
-# Evita esecuzioni contemporanee sullo stesso ramo.
 concurrency:
   group: etna-main
   cancel-in-progress: false
@@ -29,14 +29,10 @@ jobs:
       - name: Installa dipendenze
         run: |
           python -m pip install --upgrade pip
-          pip install obspy numpy
+          pip install obspy numpy requests
 
-      - name: Analizza tremore e genera dati
+      - name: Analizza tremore
         run: python etna.py
-        env:
-          SOGLIA_ORDINARIO: "400"
-          SOGLIA_MODERATO: "1000"
-          SOGLIA_ELEVATO: "2100"
 
       - name: Pubblica JSON e CSV nel repository
         run: |
