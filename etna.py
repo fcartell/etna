@@ -4,7 +4,7 @@ import json
 import logging
 import os
 import tempfile
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
@@ -19,7 +19,7 @@ from obspy.clients.fdsn import Client
 STAZIONE = "ESLN"
 RETE = "IV"
 
-# ESLN: componente verticale
+# Si acquisisce la componente verticale
 CANALI = ["HHZ"]
 
 SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "400"))
@@ -32,8 +32,20 @@ FINESTRA_DATI = 30 * 60
 FRESCHEZZA_MAX = 15 * 60
 MARGINE = 60
 
+ORE_STORICO = 12
+
 FILE_JSON = Path("dati_etna.json")
 FILE_CSV = Path("storico_etna.csv")
+
+COLONNE_CSV = [
+    "timestamp",
+    "ora_utc",
+    "rms",
+    "livello",
+    "colore",
+    "trend",
+    "delta_pct"
+]
 
 logging.basicConfig(
     level=logging.INFO,
@@ -42,10 +54,40 @@ logging.basicConfig(
 
 
 # ============================================================
+# SCRITTURA ATOMICA DEI FILE
+# ============================================================
+
+def scrivi_file_atomico(percorso, contenuto):
+    percorso.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, temporaneo = tempfile.mkstemp(
+        prefix=percorso.stem + "_",
+        suffix=".tmp",
+        dir=str(percorso.parent)
+    )
+
+    try:
+        with os.fdopen(
+            fd,
+            "w",
+            encoding="utf-8",
+            newline=""
+        ) as file:
+            file.write(contenuto)
+
+        os.replace(temporaneo, percorso)
+
+    finally:
+        if os.path.exists(temporaneo):
+            os.remove(temporaneo)
+
+
+# ============================================================
 # CLASSIFICAZIONE RMS
 # ============================================================
 
 def classifica(rms):
+
     if rms > SOGLIA_ELEVATO:
         return "eruzione"
 
@@ -59,6 +101,7 @@ def classifica(rms):
 
 
 def colore_livello(livello):
+
     colori = {
         "verde": "verde",
         "moderato": "giallo",
@@ -70,14 +113,13 @@ def colore_livello(livello):
 
 
 # ============================================================
-# LETTURA STORICO CSV
+# LETTURA CSV
 # ============================================================
 
-def leggi_storico():
-    storico = []
+def leggi_righe_csv():
 
     if not FILE_CSV.exists():
-        return storico
+        return []
 
     try:
         with FILE_CSV.open(
@@ -88,25 +130,53 @@ def leggi_storico():
 
             reader = csv.DictReader(file)
 
+            righe = []
+
             for riga in reader:
+
                 try:
                     timestamp = float(riga["timestamp"])
                     rms = float(riga["rms"])
 
+                    if not np.isfinite(timestamp):
+                        continue
+
                     if not np.isfinite(rms) or rms < 0:
                         continue
 
-                    storico.append({
+                    righe.append({
                         "timestamp": timestamp,
+                        "ora_utc": riga.get("ora_utc", ""),
                         "rms": rms,
-                        "livello": riga.get("livello", "")
+                        "livello": riga.get("livello", ""),
+                        "colore": riga.get("colore", ""),
+                        "trend": riga.get("trend", "nd"),
+                        "delta_pct": riga.get("delta_pct", "")
                     })
 
                 except (ValueError, KeyError, TypeError):
                     continue
 
+            return righe
+
     except Exception:
-        logging.exception("Errore nella lettura dello storico CSV")
+        logging.exception("Errore lettura CSV")
+        return []
+
+
+def leggi_storico():
+
+    righe = leggi_righe_csv()
+
+    storico = []
+
+    for riga in righe:
+
+        storico.append({
+            "timestamp": riga["timestamp"],
+            "rms": riga["rms"],
+            "livello": riga["livello"]
+        })
 
     storico.sort(key=lambda x: x["timestamp"])
 
@@ -114,17 +184,21 @@ def leggi_storico():
 
 
 # ============================================================
-# CALCOLO DELLE PERCENTUALI
+# CALCOLO ANDAMENTO
 # ============================================================
 
 def calcola_delta(attuale, precedente):
+
     if precedente is None or precedente <= 0:
         return None
 
-    return ((attuale - precedente) / precedente) * 100.0
+    return (
+        (attuale - precedente) / precedente
+    ) * 100.0
 
 
 def direzione(delta):
+
     if delta is None:
         return "nd"
 
@@ -138,32 +212,23 @@ def direzione(delta):
 
 
 def calcola_ultima(rms, storico):
-    """
-    Confronta il valore attuale con l'ultima
-    misurazione valida presente nello storico.
-    """
 
     if not storico:
         return None, "nd"
 
     precedente = storico[-1]["rms"]
-    delta = calcola_delta(rms, precedente)
+
+    delta = calcola_delta(
+        rms,
+        precedente
+    )
 
     return delta, direzione(delta)
 
 
 def calcola_tendenza(rms, storico, timestamp):
-    """
-    Confronta il valore attuale con la mediana
-    della finestra storica precedente.
 
-    Finestra principale:
-    da 90 a 30 minuti prima.
-
-    Se non ci sono dati sufficienti:
-    da 30 a 10 minuti prima.
-    """
-
+    # Finestra principale: da 90 a 30 minuti prima
     inizio = timestamp - 90 * 60
     fine = timestamp - 30 * 60
 
@@ -173,7 +238,9 @@ def calcola_tendenza(rms, storico, timestamp):
         if inizio <= elemento["timestamp"] <= fine
     ]
 
+    # Finestra alternativa: da 30 a 10 minuti prima
     if len(valori) < 3:
+
         inizio = timestamp - 30 * 60
         fine = timestamp - 10 * 60
 
@@ -187,7 +254,11 @@ def calcola_tendenza(rms, storico, timestamp):
         return None, "nd"
 
     riferimento = float(np.median(valori))
-    delta = calcola_delta(rms, riferimento)
+
+    delta = calcola_delta(
+        rms,
+        riferimento
+    )
 
     return delta, direzione(delta)
 
@@ -197,115 +268,130 @@ def calcola_tendenza(rms, storico, timestamp):
 # ============================================================
 
 def scrivi_json(dati):
-    FILE_JSON.parent.mkdir(parents=True, exist_ok=True)
 
     contenuto = json.dumps(
         dati,
         ensure_ascii=False,
         indent=2
+    ) + "\n"
+
+    scrivi_file_atomico(
+        FILE_JSON,
+        contenuto
     )
 
-    fd, percorso_temp = tempfile.mkstemp(
-        prefix="dati_etna_",
-        suffix=".tmp",
-        dir=str(FILE_JSON.parent)
-    )
-
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            file.write(contenuto)
-            file.write("\n")
-
-        os.replace(percorso_temp, FILE_JSON)
-
-    finally:
-        if os.path.exists(percorso_temp):
-            os.remove(percorso_temp)
+    logging.info("JSON aggiornato")
 
 
 # ============================================================
 # AGGIORNAMENTO CSV
 # ============================================================
 
-def aggiorna_csv(timestamp, rms, livello):
-    storico = leggi_storico()
+def aggiorna_csv(
+    timestamp,
+    rms,
+    livello,
+    colore,
+    trend,
+    delta_pct
+):
 
-    # Evita di inserire due volte la stessa misurazione
-    if storico and storico[-1]["timestamp"] == timestamp:
-        logging.info("Misurazione già presente nello storico")
-        return False
+    righe = leggi_righe_csv()
 
-    storico.append({
-        "timestamp": timestamp,
-        "rms": rms,
-        "livello": livello
-    })
+    # Evita duplicati
+    for riga in righe:
 
-    # Conserva le ultime 12 ore
-    limite = timestamp - 12 * 60 * 60
+        if abs(riga["timestamp"] - timestamp) < 0.001:
+            logging.warning("Misurazione già presente nel CSV")
+            return False
 
-    storico = [
-        elemento
-        for elemento in storico
-        if elemento["timestamp"] >= limite
-    ]
-
-    FILE_CSV.parent.mkdir(parents=True, exist_ok=True)
-
-    fd, percorso_temp = tempfile.mkstemp(
-        prefix="storico_etna_",
-        suffix=".tmp",
-        dir=str(FILE_CSV.parent)
+    data_ora = datetime.fromtimestamp(
+        timestamp,
+        tz=timezone.utc
     )
 
-    try:
-        with os.fdopen(
-            fd,
-            "w",
-            newline="",
-            encoding="utf-8"
-        ) as file:
+    ora_utc = data_ora.strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
-            writer = csv.DictWriter(
-                file,
-                fieldnames=["timestamp", "rms", "livello"]
-            )
+    righe.append({
+        "timestamp": timestamp,
+        "ora_utc": ora_utc,
+        "rms": round(rms, 2),
+        "livello": livello,
+        "colore": colore,
+        "trend": trend,
+        "delta_pct": (
+            round(delta_pct, 2)
+            if delta_pct is not None
+            else ""
+        )
+    })
 
-            writer.writeheader()
+    # Ordina cronologicamente
+    righe.sort(
+        key=lambda x: x["timestamp"]
+    )
 
-            for elemento in storico:
-                writer.writerow({
-                    "timestamp": elemento["timestamp"],
-                    "rms": elemento["rms"],
-                    "livello": elemento["livello"]
-                })
+    # Conserva le ultime 12 ore
+    limite = timestamp - ORE_STORICO * 3600
 
-        os.replace(percorso_temp, FILE_CSV)
+    righe = [
+        riga
+        for riga in righe
+        if riga["timestamp"] >= limite
+    ]
 
-    finally:
-        if os.path.exists(percorso_temp):
-            os.remove(percorso_temp)
+    # Scrittura temporanea
+    from io import StringIO
+
+    buffer = StringIO()
+
+    writer = csv.DictWriter(
+        buffer,
+        fieldnames=COLONNE_CSV
+    )
+
+    writer.writeheader()
+
+    for riga in righe:
+
+        writer.writerow({
+            "timestamp": riga["timestamp"],
+            "ora_utc": riga["ora_utc"],
+            "rms": riga["rms"],
+            "livello": riga["livello"],
+            "colore": riga["colore"],
+            "trend": riga["trend"],
+            "delta_pct": riga["delta_pct"]
+        })
+
+    scrivi_file_atomico(
+        FILE_CSV,
+        buffer.getvalue()
+    )
 
     logging.info(
         "CSV aggiornato: %s misurazioni",
-        len(storico)
+        len(righe)
     )
 
     return True
 
 
 # ============================================================
-# ACQUISIZIONE E CALCOLO RMS INGV
+# ACQUISIZIONE INGV E CALCOLO RMS
 # ============================================================
 
 def tremore():
+
     client = Client("INGV")
 
     fine = UTCDateTime.now()
     inizio = fine - FINESTRA_DATI
 
     logging.info(
-        "Acquisizione INGV: %s.%s %s",
+        "Richiesta dati %s.%s canale %s",
         RETE,
         STAZIONE,
         ",".join(CANALI)
@@ -322,13 +408,19 @@ def tremore():
     )
 
     if len(stream) == 0:
-        raise RuntimeError("Nessun segnale ricevuto da INGV")
+        raise RuntimeError(
+            "INGV non ha restituito tracce"
+        )
 
-    logging.info("Tracce ricevute: %s", len(stream))
+    logging.info(
+        "Tracce ricevute: %s",
+        len(stream)
+    )
 
     for traccia in stream:
+
         logging.info(
-            "Traccia ricevuta: %s | inizio=%s | fine=%s | campioni=%s",
+            "Traccia %s: inizio=%s fine=%s campioni=%s",
             traccia.id,
             traccia.stats.starttime,
             traccia.stats.endtime,
@@ -359,11 +451,8 @@ def tremore():
     candidati = []
 
     for traccia in stream:
+
         try:
-            logging.info(
-                "Elaborazione canale %s",
-                traccia.stats.channel
-            )
 
             dati = np.asarray(
                 traccia.data,
@@ -375,32 +464,43 @@ def tremore():
                 continue
 
             if not np.all(np.isfinite(dati)):
-                logging.warning("Traccia con valori non validi")
+                logging.warning("Traccia con dati non finiti")
                 continue
 
+            # ATTENZIONE:
+            # ObsPy timestamp è una proprietà numerica.
+            # Non deve avere parentesi.
+
             ritardo = (
-                fine.timestamp - traccia.stats.endtime.timestamp
+                fine.timestamp -
+                traccia.stats.endtime.timestamp
             )
 
             logging.info(
-                "Ritardo traccia %s: %.1f secondi",
-                traccia.stats.channel,
+                "Ritardo %s: %.1f secondi",
+                traccia.id,
                 ritardo
             )
 
             if ritardo < -MARGINE or ritardo > FRESCHEZZA_MAX:
+
                 logging.warning(
-                    "Traccia %s scartata per ritardo",
-                    traccia.stats.channel
+                    "Traccia scartata per ritardo: %s",
+                    traccia.id
                 )
+
                 continue
 
             # Esclude il primo e l'ultimo minuto
-            inizio_valido = traccia.stats.starttime + 60
-            fine_valida = traccia.stats.endtime - 60
+            inizio_valido = (
+                traccia.stats.starttime + 60
+            )
+
+            fine_valida = (
+                traccia.stats.endtime - 60
+            )
 
             if fine_valida <= inizio_valido:
-                logging.warning("Durata insufficiente")
                 continue
 
             traccia_valida = traccia.copy()
@@ -412,6 +512,7 @@ def tremore():
 
             # Ultimi 10 minuti disponibili
             fine_analisi = traccia_valida.stats.endtime
+
             inizio_analisi = fine_analisi - 600
 
             traccia_valida.trim(
@@ -429,7 +530,6 @@ def tremore():
             )
 
             if frequenza <= 0 or len(dati_validi) == 0:
-                logging.warning("Dati insufficienti")
                 continue
 
             durata = len(dati_validi) / frequenza
@@ -441,14 +541,16 @@ def tremore():
 
             if durata < 540:
                 logging.warning(
-                    "Durata inferiore a 9 minuti"
+                    "Durata insufficiente: %.1f secondi",
+                    durata
                 )
                 continue
 
-            # Dieci finestre consecutive di un minuto
+            # Dieci finestre di un minuto
             rms_finestre = []
 
             for indice in range(10):
+
                 posizione_inizio = int(
                     indice * 60 * frequenza
                 )
@@ -465,17 +567,23 @@ def tremore():
                     continue
 
                 rms_blocco = float(
-                    np.sqrt(np.mean(np.square(blocco)))
+                    np.sqrt(
+                        np.mean(
+                            np.square(blocco)
+                        )
+                    )
                 )
 
                 if np.isfinite(rms_blocco):
                     rms_finestre.append(rms_blocco)
 
             if len(rms_finestre) < 8:
+
                 logging.warning(
                     "Finestre RMS valide insufficienti: %s",
                     len(rms_finestre)
                 )
+
                 continue
 
             rms = float(
@@ -483,19 +591,16 @@ def tremore():
             )
 
             if not np.isfinite(rms) or rms < 0:
-                logging.warning("RMS non valido")
                 continue
+
+            # Proprietà ObsPy senza parentesi
+            timestamp = (
+                traccia_valida.stats.endtime.timestamp
+            )
 
             candidati.append({
                 "rms": rms,
-
-                # IMPORTANTE:
-                # ObsPy timestamp è una proprietà numerica.
-                # Non aggiungere parentesi.
-                "timestamp": (
-                    traccia_valida.stats.endtime.timestamp
-                ),
-
+                "timestamp": timestamp,
                 "canale": traccia.stats.channel
             })
 
@@ -506,17 +611,18 @@ def tremore():
             )
 
         except Exception:
+
             logging.exception(
-                "Errore nell'elaborazione del canale %s",
+                "Errore elaborazione canale %s",
                 traccia.stats.channel
             )
 
     if not candidati:
+
         raise RuntimeError(
             "Nessun canale ha prodotto una misurazione RMS valida"
         )
 
-    # Seleziona il candidato con la fine più recente
     risultato = max(
         candidati,
         key=lambda x: x["timestamp"]
@@ -531,29 +637,42 @@ def tremore():
 
 
 # ============================================================
-# DATI NON DISPONIBILI
+# PUBBLICAZIONE DATI ASSENTI
 # ============================================================
 
 def pubblica_assente(messaggio):
+
     adesso = datetime.now(timezone.utc)
-    timestamp = adesso.timestamp()
 
     dati = {
         "stazione": STAZIONE,
         "stato_dato": "assente",
         "messaggio": str(messaggio),
-        "timestamp": timestamp,
-        "ora": adesso.strftime("%d/%m %H:%M UTC"),
-        "ora_utc": adesso.strftime("%Y-%m-%d %H:%M:%S UTC"),
+
+        "timestamp": adesso.timestamp(),
+
+        "ora": adesso.strftime(
+            "%d/%m %H:%M UTC"
+        ),
+
+        "ora_utc": adesso.strftime(
+            "%Y-%m-%d %H:%M:%S UTC"
+        ),
+
         "rms": None,
         "unita": "nm/s",
+
         "livello": "nd",
         "colore": "grigio",
+
         "trend_ultima": "nd",
         "delta_ultima": None,
+
         "trend": "nd",
         "delta_pct": None,
+
         "soglia_andamento": SOGLIA_ANDAMENTO,
+
         "soglie": {
             "ordinario": SOGLIA_ORDINARIO,
             "moderato": SOGLIA_MODERATO,
@@ -574,19 +693,23 @@ def pubblica_assente(messaggio):
 # ============================================================
 
 def main():
-    logging.info("========================================")
+
+    logging.info("====================================")
     logging.info("AVVIO MONITORAGGIO ETNA")
-    logging.info("========================================")
+    logging.info("====================================")
 
     try:
+
         risultato = tremore()
 
     except Exception as errore:
+
         logging.exception(
             "Acquisizione RMS non riuscita"
         )
 
         pubblica_assente(str(errore))
+
         return
 
     rms = risultato["rms"]
@@ -594,13 +717,13 @@ def main():
 
     storico = leggi_storico()
 
-    # I confronti vengono eseguiti prima di
-    # aggiungere la misurazione attuale allo storico.
+    # Confronto con l'ultima misurazione
     delta_ultima, trend_ultima = calcola_ultima(
         rms,
         storico
     )
 
+    # Confronto con la finestra storica
     delta_pct, trend = calcola_tendenza(
         rms,
         storico,
@@ -618,17 +741,25 @@ def main():
     dati = {
         "stazione": STAZIONE,
         "stato_dato": "ok",
+
         "rms": round(rms, 2),
         "unita": "nm/s",
 
         "timestamp": timestamp,
-        "ora": data_ora.strftime("%d/%m %H:%M UTC"),
-        "ora_utc": data_ora.strftime("%Y-%m-%d %H:%M:%S UTC"),
+
+        "ora": data_ora.strftime(
+            "%d/%m %H:%M UTC"
+        ),
+
+        "ora_utc": data_ora.strftime(
+            "%Y-%m-%d %H:%M:%S UTC"
+        ),
 
         "livello": livello,
         "colore": colore,
 
         "trend_ultima": trend_ultima,
+
         "delta_ultima": (
             round(delta_ultima, 2)
             if delta_ultima is not None
@@ -636,6 +767,7 @@ def main():
         ),
 
         "trend": trend,
+
         "delta_pct": (
             round(delta_pct, 2)
             if delta_pct is not None
@@ -651,19 +783,28 @@ def main():
         }
     }
 
-    # Pubblica il JSON
+    # Aggiorna il CSV mantenendo tutte e sette le colonne
+    aggiorna_csv(
+        timestamp=timestamp,
+        rms=round(rms, 2),
+        livello=livello,
+        colore=colore,
+        trend=trend,
+        delta_pct=delta_pct
+    )
+
+    # Pubblica il JSON che legge il widget Android
     scrivi_json(dati)
 
-    # Aggiorna lo storico CSV
-    aggiornato = aggiorna_csv(
-        timestamp,
-        round(rms, 2),
-        livello
+    logging.info("------------------------------------")
+
+    logging.info(
+        "RMS: %.2f nm/s",
+        rms
     )
 
     logging.info(
-        "RMS: %.2f nm/s | Livello: %s",
-        rms,
+        "LIVELLO: %s",
         livello
     )
 
@@ -687,12 +828,8 @@ def main():
         )
     )
 
-    if aggiornato:
-        logging.info("CSV aggiornato correttamente")
-    else:
-        logging.warning("CSV non aggiornato: campione duplicato")
-
-    logging.info("JSON e CSV elaborati")
+    logging.info("------------------------------------")
+    logging.info("ELABORAZIONE COMPLETATA")
 
 
 if __name__ == "__main__":
