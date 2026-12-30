@@ -1,16 +1,15 @@
 
+import csv
 import json
 import logging
 import os
 from datetime import datetime, timezone
+from pathlib import Path
 
 import numpy as np
-import requests
 from obspy import UTCDateTime
 from obspy.clients.fdsn import Client
 
-DATI = os.getenv("TOPIC_DATI", "")
-ALLARME = os.getenv("TOPIC_ALLARME", "")
 
 STAZIONE, RETE, CANALI = "ESLN", "IV", "HHZ,EHZ"
 
@@ -23,6 +22,19 @@ FRESCHEZZA_MAX = 15 * 60
 FINESTRA_DATI = 30 * 60
 MARGINE = 60
 
+FILE_JSON = Path("dati_etna.json")
+FILE_CSV = Path("storico_etna.csv")
+
+CAMPI_CSV = [
+    "timestamp",
+    "ora_utc",
+    "rms",
+    "livello",
+    "colore",
+    "trend",
+    "delta_pct"
+]
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)s %(message)s"
@@ -30,38 +42,97 @@ logging.basicConfig(
 log = logging.getLogger("ETNA")
 
 
-def storico_ntfy():
-    """Misure valide delle ultime 12 ore, lette da ntfy."""
+def leggi_storico():
+    """Legge lo storico RMS dal CSV."""
+
     misure = []
 
+    if not FILE_CSV.exists():
+        return misure
+
     try:
-        r = requests.get(
-            f"https://ntfy.sh/{DATI}/json?poll=1&since=12h",
-            timeout=20
-        )
-        r.raise_for_status()
+        with FILE_CSV.open(
+            "r",
+            newline="",
+            encoding="utf-8"
+        ) as f:
 
-        for riga in r.text.splitlines():
-            try:
-                m = json.loads(json.loads(riga)["message"])
+            reader = csv.DictReader(f)
 
-                if (
-                    m.get("stazione") == STAZIONE
-                    and m.get("stato_dato") == "ok"
-                ):
+            for riga in reader:
+                try:
                     misure.append((
-                        float(m["timestamp"]),
-                        float(m["rms"]),
-                        m.get("livello")
+                        float(riga["timestamp"]),
+                        float(riga["rms"]),
+                        riga.get("livello")
                     ))
+                except (KeyError, ValueError, TypeError):
+                    continue
 
-            except (KeyError, ValueError, TypeError):
-                continue
-
-    except requests.RequestException as e:
-        log.warning("Storico non disponibile: %s", e)
+    except OSError as e:
+        log.warning("Impossibile leggere lo storico: %s", e)
 
     return sorted(misure, key=lambda x: x[0])
+
+
+def salva_storico(payload):
+    """Aggiunge la nuova misura allo storico CSV."""
+
+    esistente = FILE_CSV.exists()
+
+    try:
+        with FILE_CSV.open(
+            "a",
+            newline="",
+            encoding="utf-8"
+        ) as f:
+
+            writer = csv.DictWriter(
+                f,
+                fieldnames=CAMPI_CSV
+            )
+
+            if not esistente or FILE_CSV.stat().st_size == 0:
+                writer.writeheader()
+
+            writer.writerow({
+                "timestamp": payload["timestamp"],
+                "ora_utc": payload["ora_utc"],
+                "rms": payload["rms"],
+                "livello": payload["livello"],
+                "colore": payload["colore"],
+                "trend": payload["trend"],
+                "delta_pct": payload["delta_pct"]
+            })
+
+        log.info("Storico CSV aggiornato.")
+
+    except OSError as e:
+        log.error("Errore salvataggio CSV: %s", e)
+        raise
+
+
+def salva_json(payload):
+    """Scrive il JSON in modo atomico."""
+
+    temporaneo = FILE_JSON.with_suffix(".tmp")
+
+    try:
+        with temporaneo.open("w", encoding="utf-8") as f:
+            json.dump(
+                payload,
+                f,
+                ensure_ascii=False,
+                indent=2
+            )
+
+        temporaneo.replace(FILE_JSON)
+
+        log.info("JSON aggiornato.")
+
+    except OSError as e:
+        log.error("Errore salvataggio JSON: %s", e)
+        raise
 
 
 def classifica(rms):
@@ -212,24 +283,7 @@ def tremore():
     ) if candidati else None
 
 
-def pubblica(topic, testo, titolo, priorita="default", tags="volcano"):
-
-    r = requests.post(
-        f"https://ntfy.sh/{topic}",
-        data=testo.encode("utf-8"),
-        headers={
-            "Title": titolo,
-            "Priority": priorita,
-            "Tags": tags
-        },
-        timeout=30
-    )
-
-    r.raise_for_status()
-
-
 def campi_ora(ts):
-
     d = datetime.fromtimestamp(
         ts,
         tz=timezone.utc
@@ -244,39 +298,35 @@ def campi_ora(ts):
 
 def main():
 
-    if not DATI or not ALLARME:
-        raise RuntimeError(
-            "TOPIC_DATI o TOPIC_ALLARME non configurato"
-        )
-
     risultato = tremore()
 
     # DATO ASSENTE
     if risultato is None:
 
         payload = {
+            "rms": None,
             "stazione": STAZIONE,
-            "stato_dato": "assente",
+            "unita": "nm/s",
             **campi_ora(
                 datetime.now(timezone.utc).timestamp()
-            )
+            ),
+            "livello": "assente",
+            "colore": "grigio",
+            "trend": "nd",
+            "delta_pct": None,
+            "stato_dato": "assente"
         }
 
-        pubblica(
-            DATI,
-            json.dumps(payload),
-            f"Etna {STAZIONE} - DATO ASSENTE",
-            tags="warning"
-        )
+        salva_json(payload)
+
+        log.warning("Dati INGV assenti: JSON aggiornato.")
 
         return
 
     rms, ora = risultato
     ts = float(ora.timestamp)
 
-    storico = storico_ntfy()
-
-    precedente = storico[-1][2] if storico else None
+    storico = leggi_storico()
 
     livello = classifica(rms)
     colore = colore_livello(livello)
@@ -287,7 +337,6 @@ def main():
         ts
     )
 
-    # DATI COMPLETI
     payload = {
         "rms": int(round(rms)),
         "stazione": STAZIONE,
@@ -310,35 +359,11 @@ def main():
         "stato_dato": "ok"
     }
 
-    # PUBBLICAZIONE DATI
-    pubblica(
-        DATI,
-        json.dumps(payload),
-        f"Etna {STAZIONE} - {livello.upper()}"
-    )
-
-    # ALLARME SOLO AL PASSAGGIO IN ERUZIONE
-    if livello == "eruzione" and precedente != "eruzione":
-
-        pubblica(
-            ALLARME,
-
-            f"ATTENZIONE: LIVELLO RMS SUPERIORE ALLA SOGLIA\n"
-            f"Stazione: {STAZIONE}\n"
-            f"RMS: {rms:.0f} nm/s\n"
-            f"Livello: ERUZIONE\n"
-            f"Colore: ROSSO\n"
-            f"Trend: {trend}\n"
-            f"Ora: {payload['ora']}\n"
-            f"Verificare immediatamente i dati INGV.",
-
-            "ALLARME ETNA - LIVELLO ERUZIONE",
-            "urgent",
-            "volcano,warning"
-        )
+    salva_json(payload)
+    salva_storico(payload)
 
     log.info(
-        "Pubblicato: %.0f nm/s, livello %s, colore %s, trend %s",
+        "RMS: %.0f nm/s | livello: %s | colore: %s | trend: %s",
         rms,
         livello,
         colore,
