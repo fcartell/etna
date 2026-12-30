@@ -1,3 +1,4 @@
 timestamp,ora_utc,rms,livello,colore,trend,delta_pct
-1798643871,2026-12-30T15:17:51Z,582,moderato,giallo,nd,
-1798644177,2026-12-30T15:22:57Z,480,moderato,giallo,nd,
+1798643871.0,2026-12-30T15:17:51Z,582.0,moderato,giallo,nd,
+1798644177.0,2026-12-30T15:22:57Z,480.0,moderato,giallo,nd,
+1798646904.3,2026-12-30 16:08:24 UTC,952.52,moderato,giallo,nd,
