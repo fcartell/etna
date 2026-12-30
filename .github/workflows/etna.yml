@@ -4,6 +4,7 @@ name: Etna
 on:
   workflow_dispatch:
 
+# Evita esecuzioni contemporanee.
 concurrency:
   group: etna-main
   cancel-in-progress: false
@@ -16,38 +17,83 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # 1. Scarica il repository
       - name: Scarica repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
+      # 2. Configura Python
       - name: Configura Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
+      # 3. Installa le dipendenze
       - name: Installa dipendenze
         run: |
           python -m pip install --upgrade pip
           pip install obspy numpy requests
 
-      - name: Analizza tremore
+      # 4. Analizza il tremore dell'Etna
+      - name: Analizza tremore e genera dati
         run: python etna.py
+        env:
+          SOGLIA_ORDINARIO: "400"
+          SOGLIA_MODERATO: "1000"
+          SOGLIA_ELEVATO: "2100"
 
+      # 5. Pubblica JSON e CSV su GitHub
       - name: Pubblica JSON e CSV nel repository
         run: |
+          set -e
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          git add dati_etna.json storico_etna.csv
+          # Salva i dati appena generati da Python.
+          OUTPUT_DIR=$(mktemp -d)
 
-          if git diff --cached --quiet; then
-            echo "Nessuna modifica da pubblicare."
-            exit 0
-          fi
+          cp dati_etna.json "$OUTPUT_DIR/dati_etna.json"
+          cp storico_etna.csv "$OUTPUT_DIR/storico_etna.csv"
 
-          git commit -m "Aggiornamento dati Etna"
+          # Massimo 5 tentativi di pubblicazione.
+          for attempt in 1 2 3 4 5; do
 
-          git pull --rebase origin main
+            echo "Tentativo pubblicazione $attempt"
 
-          git push origin HEAD:main
+            # Scarica l'ultima versione del ramo main.
+            git fetch origin main
+
+            # Allinea il repository alla versione remota.
+            git reset --hard origin/main
+
+            # Ripristina i dati generati da Python.
+            cp "$OUTPUT_DIR/dati_etna.json" dati_etna.json
+            cp "$OUTPUT_DIR/storico_etna.csv" storico_etna.csv
+
+            # Aggiunge i file aggiornati.
+            git add dati_etna.json storico_etna.csv
+
+            # Se non ci sono modifiche, termina.
+            if git diff --cached --quiet; then
+              echo "Nessuna modifica da pubblicare."
+              exit 0
+            fi
+
+            # Crea il commit.
+            git commit -m "Aggiornamento dati Etna"
+
+            # Tenta la pubblicazione.
+            if git push origin HEAD:main; then
+              echo "Dati Etna pubblicati correttamente."
+              exit 0
+            fi
+
+            echo "Push rifiutato. Nuovo tentativo..."
+            sleep 3
+
+          done
+
+          echo "ERRORE: pubblicazione fallita dopo 5 tentativi."
+          exit 1
