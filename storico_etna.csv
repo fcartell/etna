@@ -1,5 +1,6 @@
-timestamp,rms,livello
-1798643871.0,582.0,moderato
-1798644177.0,480.0,moderato
-1798646904.3,952.52,moderato
-1798647207.63,932.48,moderato
+timestamp,ora_utc,rms,livello,colore,trend,delta_pct
+1798643871.0,,582.0,moderato,,nd,
+1798644177.0,,480.0,moderato,,nd,
+1798646904.3,,952.52,moderato,,nd,
+1798647207.63,,932.48,moderato,,nd,
+1798647509.4899998,2026-12-30T16:18:29Z,907.07,moderato,giallo,nd,
