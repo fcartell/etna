@@ -1,16 +1,22 @@
 {
-  "rms": 480,
   "stazione": "ESLN",
+  "stato_dato": "assente",
+  "messaggio": "Nessun canale ha prodotto una misurazione RMS valida",
+  "timestamp": 1798644686.774235,
+  "ora": "30/12 15:31 UTC",
+  "ora_utc": "2026-12-30 15:31:26 UTC",
+  "rms": null,
   "unita": "nm/s",
-  "timestamp": 1798644177,
-  "ora": "2026-12-30 15:22:57 UTC",
-  "ora_utc": "2026-12-30T15:22:57Z",
-  "livello": "moderato",
-  "colore": "giallo",
+  "livello": "nd",
+  "colore": "grigio",
+  "trend_ultima": "nd",
+  "delta_ultima": null,
   "trend": "nd",
   "delta_pct": null,
-  "soglia_ordinario": 400.0,
-  "soglia_moderato": 1000.0,
-  "soglia_elevato": 2100.0,
-  "stato_dato": "ok"
+  "soglia_andamento": 1.0,
+  "soglie": {
+    "ordinario": 400.0,
+    "moderato": 1000.0,
+    "elevato": 2100.0
+  }
 }
