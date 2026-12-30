@@ -239,7 +239,8 @@ def calcola_tendenza(rms, storico, timestamp):
     ]
 
     # Finestra alternativa: da 30 a 10 minuti prima
-    if len(valori) < 3:
+    # Si utilizza se la finestra principale ha meno di 2 valori.
+    if len(valori) < 2:
 
         inizio = timestamp - 30 * 60
         fine = timestamp - 10 * 60
@@ -250,7 +251,8 @@ def calcola_tendenza(rms, storico, timestamp):
             if inizio <= elemento["timestamp"] <= fine
         ]
 
-    if len(valori) < 3:
+    # Sono sufficienti almeno 2 misurazioni storiche
+    if len(valori) < 2:
         return None, "nd"
 
     riferimento = float(np.median(valori))
@@ -467,7 +469,6 @@ def tremore():
                 logging.warning("Traccia con dati non finiti")
                 continue
 
-            # ATTENZIONE:
             # ObsPy timestamp è una proprietà numerica.
             # Non deve avere parentesi.
 
