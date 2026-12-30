@@ -1,4 +1,8 @@
+
 name: Etna
+
+on:
+  workflow_dispatch:
 
 jobs:
   tremore:
