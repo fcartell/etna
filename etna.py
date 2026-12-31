@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import tempfile
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,9 +31,6 @@ SOGLIA_ANDAMENTO = 1.0
 FINESTRA_DATI = 30 * 60
 FRESCHEZZA_MAX = 15 * 60
 MARGINE = 60
-
-# Intervallo tra l'inizio di due acquisizioni consecutive
-INTERVALLO_AGGIORNAMENTO = 60
 
 ORE_STORICO = 12
 
@@ -838,40 +834,4 @@ def main():
 
 
 if __name__ == "__main__":
-
-    logging.info("====================================")
-    logging.info(
-        "MONITORAGGIO CONTINUO AVVIATO - AGGIORNAMENTO OGNI %s SECONDI",
-        INTERVALLO_AGGIORNAMENTO
-    )
-    logging.info("Per interrompere il programma premi CTRL+C")
-    logging.info("====================================")
-
-    while True:
-
-        inizio_ciclo = time.monotonic()
-
-        try:
-            main()
-
-        except KeyboardInterrupt:
-            logging.info("Monitoraggio interrotto dall'utente")
-            break
-
-        except Exception:
-            logging.exception("Errore imprevisto nel ciclo di acquisizione")
-
-        durata_ciclo = time.monotonic() - inizio_ciclo
-        attesa = max(0.0, INTERVALLO_AGGIORNAMENTO - durata_ciclo)
-
-        logging.info(
-            "Ciclo terminato in %.1f secondi. Prossima acquisizione tra %.1f secondi.",
-            durata_ciclo,
-            attesa
-        )
-
-        try:
-            time.sleep(attesa)
-        except KeyboardInterrupt:
-            logging.info("Monitoraggio interrotto dall'utente")
-            break
+    main()
