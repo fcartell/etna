@@ -22,7 +22,7 @@ RETE = "IV"
 # Si acquisisce la componente verticale
 CANALI = ["HHZ"]
 
-SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "410"))
+SOGLIA_ORDINARIO = float(os.getenv("SOGLIA_ORDINARIO", "400"))
 SOGLIA_MODERATO = float(os.getenv("SOGLIA_MODERATO", "1000"))
 SOGLIA_ELEVATO = float(os.getenv("SOGLIA_ELEVATO", "2100"))
 
