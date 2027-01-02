@@ -1,5 +1,4 @@
 timestamp,ora_utc,rms,livello,colore,trend,delta_pct
-1798879764.88,2027-01-02T08:49:24Z,778.11,moderato,giallo,in aumento,54.31
 1798880066.39,2027-01-02T08:54:26Z,999.35,moderato,giallo,in aumento,93.97
 1798880118.08,2027-01-02T08:55:18Z,1140.05,elevato,giallo,in aumento,121.28
 1798880368.7900002,2027-01-02T08:59:28Z,499.21,moderato,giallo,in calo,-6.22
@@ -208,3 +207,4 @@ timestamp,ora_utc,rms,livello,colore,trend,delta_pct
 1798922433.84,2027-01-02T20:40:33Z,443.85,moderato,giallo,in calo,-9.7
 1798922667.39,2027-01-02T20:44:27Z,431.44,moderato,giallo,in calo,-11.48
 1798922735.2700002,2027-01-02T20:45:35Z,358.19,verde,verde,in calo,-26.51
+1798923068.9299998,2027-01-02T20:51:08Z,372.97,verde,verde,in calo,-23.48
