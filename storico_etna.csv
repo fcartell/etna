@@ -201,4 +201,5 @@ timestamp,ora_utc,rms,livello,colore,trend,delta_pct
 1798904694.06,2027-01-02T15:44:54Z,537.15,moderato,giallo,stabile,0.78
 1798904871.04,2027-01-02T15:47:51Z,445.25,moderato,giallo,in calo,-16.47
 1798905173.33,2027-01-02T15:52:53Z,374.79,verde,verde,in calo,-31.41
+1798905476.1,2027-01-02T15:57:56Z,453.2,moderato,giallo,in calo,-17.33
 1798905493.6499999,2027-01-02T15:58:13Z,474.42,moderato,giallo,in calo,-13.46
